@@ -1,0 +1,50 @@
+title: Hunt - Devices Still Exposed to NemesIIS, iis2bleed or CVE-2026-105519
+id: d274b3e3-002c-537d-93d5-be5e84517baa
+status: experimental
+description: >-
+  Defender Vulnerability Management view of devices still missing one or more of the three fixes: the 8 December 2026 .NET Framework update (CVE-2026-142748),
+  the 8 December 2026 Windows cumulative update (CVE-2026-145705) and the 10 December 2026 Windows out-of-band update (CVE-2026-105519). All three
+  are separate updates.
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.initial_access
+- attack.t1190
+- cve.2026-142748
+logsource:
+  product: windows
+  service: mde
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: HuntingQuery
+use_case_id: Web-DET-IIS-013_hunt_iis_dec2026_cve_exposure
+prerequisites:
+- Defender Vulnerability Management (DeviceTvmSoftwareVulnerabilities)
+watchlists: []
+falsepositives:
+- TVM data latency after patching
+level: informational
+triage:
+- Patch internet-facing IIS servers first
+- Retire or isolate Server 2012/2012 R2 IIS hosts
+kql_query: |
+  // Title: HUNT-10b - Devices Still Exposed to NemesIIS / iis2bleed / CVE-2026-105519 (Hunting)
+  // Description: Defender Vulnerability Management view of devices still missing one or more of the three fixes.
+  //              The three CVEs need three different updates (.NET Framework Dec 8, Windows CU Dec 8, Windows OOB Dec 10).
+  // Target: Sentinel
+  // Rule type: HuntingQuery
+  // Use case: Web-DET-IIS-013_hunt_iis_dec2026_cve_exposure
+  DeviceTvmSoftwareVulnerabilities
+  | where CveId in ("CVE-2026-142748", "CVE-2026-145705", "CVE-2026-105519")
+  | summarize CVEs = make_set(CveId), Software = make_set(strcat(SoftwareName, " ", SoftwareVersion), 10) by DeviceId, DeviceName, OSPlatform
+  | extend MissingFixes = array_length(CVEs), NemesIIS = set_has_element(CVEs, "CVE-2026-142748"),
+           iis2bleed = set_has_element(CVEs, "CVE-2026-145705"), OOB_105519 = set_has_element(CVEs, "CVE-2026-105519")
+  | order by MissingFixes desc
+references:
+- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748
+- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145705
+- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519

@@ -1,0 +1,108 @@
+title: Privilege Escalation from IIS App-Pool Identity to SYSTEM (Potato Family)
+id: 76faaf2f-e52b-5b56-93f0-977bbf500bf9
+status: experimental
+description: >-
+  Detects IIS app-pool identities (S-1-5-82-*) or NETWORK / LOCAL SERVICE under w3wp creating SYSTEM processes, known Potato binaries (GodPotato,
+  EfsPotato, PrintSpoofer, JuicyPotato and variants), on-host compilation of exploit source (csc.exe from an IIS shell, EfsRuntime) and Security
+  4688 with SubjectUserSid S-1-5-82-* and TargetUserSid S-1-5-18. The generic name gp.exe (GodPotato as dropped in this campaign) only counts
+  with Potato-style context (-cmd argument, Temp/ProgramData/web-root path, service or app-pool identity, w3wp ancestry) and never for COM /RegServer
+  registration.
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.privilege_escalation
+- attack.t1134.001
+- attack.t1068
+- attack.defense_evasion
+- attack.t1127
+- cve.2026-142748
+logsource:
+  product: windows
+  service: mde
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: AnalyticRule
+use_case_id: Web-DET-IIS-007_iis_apppool_to_system_potato
+schedule: PT15M
+lookback: PT30M
+suppress: PT1H
+prerequisites:
+- MDE (DeviceProcessEvents)
+- Security 4688 with TargetUserSid (optional)
+watchlists:
+- High-Value-Assets
+falsepositives:
+- Authorised red-team use of Potato tools
+- Legitimate software named gp.exe is excluded unless it shows Potato-style context
+level: high
+triage:
+- 'A SYSTEM child of an app-pool identity is near-certain compromise: isolate'
+- Review the SYSTEM child command lines for accounts, services, tasks and LSASS access
+- Run 011 for lateral movement from the host
+kql_query: |
+  // Title: IIS-07 - Privilege Escalation from IIS App-Pool Identity to SYSTEM (GodPotato / EfsPotato / PrintSpoofer)
+  // Description: SYSTEM process created by an IIS APPPOOL (S-1-5-82-*) parent, or by NETWORK/LOCAL SERVICE under w3wp; known
+  //              Potato binaries; on-host compilation of exploit source from an IIS shell; 4688 SubjectUserSid S-1-5-82-*
+  //              with TargetUserSid S-1-5-18.
+  // Severity: High
+  // MITRE ATT&CK: T1134.001, T1068, T1127
+  // Target: Sentinel
+  // Rule type: AnalyticRule
+  // Use case: Web-DET-IIS-007_iis_apppool_to_system_potato
+  let HighValueAssets = toscalar(_GetWatchlist('High-Value-Assets') | summarize make_list(tolower(tostring(split(SearchKey, ".")[0]))));
+  let lookback = 30m;
+  let NormHost = (h:string) { tolower(tostring(split(h, ".")[0])) };
+  // "gp.exe" is a generic name (legit COM/installer binaries use it), so it only counts with Potato-style context below
+  let GenericNames = dynamic(["gp.exe"]);
+  let OddDirs = dynamic([@"\Windows\Temp\", @"\AppData\Local\Temp\", @"\ProgramData\", @"\Users\Public\", @"\inetpub\", @"\PerfLogs\"]);
+  let PotatoNames = dynamic(["godpotato.exe", "godpotato-net4.exe", "godpotato-net35.exe", "godpotato-net2.exe", "efspotato.exe",
+      "juicypotato.exe", "juicypotatong.exe", "sweetpotato.exe", "roguepotato.exe", "badpotato.exe", "printspoofer.exe", "printspoofer64.exe",
+      "coercedpotato.exe", "localpotato.exe", "sigmapotato.exe"]);
+  let Shells = dynamic(["cmd.exe", "powershell.exe", "pwsh.exe"]);
+  union isfuzzy=true
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where AccountSid == "S-1-5-18"
+          | where InitiatingProcessAccountSid startswith "S-1-5-82-"
+              or (InitiatingProcessAccountSid in ("S-1-5-20", "S-1-5-19")
+                  and (InitiatingProcessParentFileName =~ "w3wp.exe" or InitiatingProcessFileName =~ "w3wp.exe"))
+          | where not(FileName in~ ("WerFault.exe", "conhost.exe") and FolderPath startswith @"C:\Windows\System32\")
+          | project TimeGenerated, HostKey = NormHost(DeviceName), Host = DeviceName, Type = "AppPoolToSYSTEM",
+                    Account = InitiatingProcessAccountName,
+                    Evidence = strcat(InitiatingProcessFileName, " (", InitiatingProcessAccountSid, ") -> ", FileName, " : ", ProcessCommandLine)),
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where FileName in~ (PotatoNames) or ProcessVersionInfoOriginalFileName has "Potato" or ProcessVersionInfoInternalFileName has "Potato"
+              or ProcessCommandLine has_any ("GodPotato", "EfsRuntime", "PrintSpoofer")
+              or (FileName in~ (GenericNames)
+                  and not(ProcessCommandLine has_any ("/RegServer", "/UnregServer", "-RegServer", "-Embedding"))   // COM registration = installer activity
+                  and (ProcessCommandLine has "-cmd" or FolderPath has_any (OddDirs) or AccountSid startswith "S-1-5-82-"
+                       or AccountSid in ("S-1-5-19", "S-1-5-20") or InitiatingProcessParentFileName =~ "w3wp.exe" or InitiatingProcessFileName =~ "w3wp.exe"))
+              or (ProcessCommandLine matches regex @"(?i)\s-cmd\s+""?(cmd|powershell|c:\\)" and InitiatingProcessAccountSid startswith "S-1-5-82-")
+          | project TimeGenerated, HostKey = NormHost(DeviceName), Host = DeviceName, Type = "PotatoTool",
+                    Account = strcat(AccountDomain, "\\", AccountName), Evidence = ProcessCommandLine),
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where FileName =~ "csc.exe"
+          | where (InitiatingProcessFileName in~ (Shells) and (InitiatingProcessAccountSid startswith "S-1-5-82-" or InitiatingProcessParentFileName =~ "w3wp.exe"))
+              or ProcessCommandLine has_any ("Potato", "EfsRuntime")
+          | project TimeGenerated, HostKey = NormHost(DeviceName), Host = DeviceName, Type = "OnHostExploitCompile",
+                    Account = InitiatingProcessAccountName, Evidence = ProcessCommandLine),
+      (SecurityEvent
+          | where TimeGenerated > ago(lookback)
+          | where EventID == 4688 and SubjectUserSid startswith "S-1-5-82-" and TargetUserSid == "S-1-5-18"
+          | project TimeGenerated, HostKey = NormHost(Computer), Host = Computer, Type = "AppPoolToSYSTEM",
+                    Account = strcat(SubjectDomainName, "\\", SubjectUserName), Evidence = strcat(ParentProcessName, " -> ", NewProcessName, " : ", CommandLine))
+  | summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Types = make_set(Type), Accounts = make_set(Account, 5),
+              Evidence = make_set(Evidence, 20), Host = take_any(Host)
+              by HostKey
+  | extend Severity = "High"
+  | extend HostCustomEntity = Host, AccountCustomEntity = tostring(Accounts[0])
+  | extend IsHVA = tolower(tostring(split(HostCustomEntity, ".")[0])) in (HighValueAssets)
+  | extend RiskLevel = iff(IsHVA, "Critical", Severity), Severity = iff(IsHVA, "High", Severity)
+references:
+- https://huntress.com/blog/nemesiis-exploitation-iis-aspnet

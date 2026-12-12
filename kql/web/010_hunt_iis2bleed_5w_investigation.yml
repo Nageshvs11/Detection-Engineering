@@ -1,0 +1,191 @@
+title: Hunt - iis2bleed / machineKey Abuse 5W Investigation (7 days)
+id: d03209a2-2cff-58a4-9b46-76b816322b71
+status: experimental
+description: >-
+  Hunting version of 003 over 7 days with full asset context: attacker IPs, user agents, authenticated users, follow-on w3wp commands with account
+  and time, signal timeline, server IPs and sites, OS, public IP, machine group and exposure (DeviceInfo), open CVEs (TVM), a plain-language explanation
+  and recommended actions.
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.initial_access
+- attack.t1190
+- attack.credential_access
+- attack.t1552.001
+- attack.impact
+- attack.t1499
+- cve.2026-145705
+logsource:
+  product: windows
+  service: iis
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: HuntingQuery
+use_case_id: Web-DET-IIS-010_hunt_iis2bleed_5w_investigation
+prerequisites:
+- IISWebServers parser
+- Security 4608 and 1100
+- MDE incl. DeviceInfo
+watchlists:
+- Vuln-Scanner-IPs
+- BAS-IPs
+- High-Value-Assets
+falsepositives:
+- As for 003
+level: medium
+triage:
+- Sort by Score and review Summary / Why_Explanation
+- Follow RecommendedActions
+kql_query: |
+  // Title: HUNT-03 - iis2bleed (CVE-2026-145705) Leak Exploitation and Stolen-machineKey ViewState Abuse (5W-enriched)
+  // Description: (a) same real client (IISWebServers, XForwardedFor) gets 404s on 8.3 short names then 206 partial responses
+  //              (HTTP.sys range leak of web.config/machineKey), (b) Security 4608 start-up without a clean 1100 shutdown on an IIS
+  //              server (HTTP.sys bugcheck 0x3B), (c) Defender Exploit:Win32/IISMemLeak, (d) burst of POST -> 500 on .aspx (forged
+  //              ViewState). Enriched for triage (5W): who, what, when, where, why. Data: MDE + SecurityEvent + IIS logs only.
+  // Severity: High / Medium
+  // MITRE ATT&CK: T1190, T1552.001, T1499, T1078
+  // Target: Sentinel
+  // Rule type: HuntingQuery
+  // Use case: Web-DET-IIS-010_hunt_iis2bleed_5w_investigation
+  let ExcludedIPs = set_union(toscalar(_GetWatchlist('Vuln-Scanner-IPs') | summarize make_list(SearchKey)), toscalar(_GetWatchlist('BAS-IPs') | summarize make_list(SearchKey)));
+  let HighValueAssets = toscalar(_GetWatchlist('High-Value-Assets') | summarize make_list(tolower(tostring(split(SearchKey, ".")[0]))));
+  let lookback = 7d;                      // hunting: up to 7d (rule uses 1h)
+  let stopLookback = lookback + 1h;       // clean-shutdown window must cover the whole lookback
+  let NormHost = (h:string) { tolower(tostring(split(h, ".")[0])) };
+  let XffIP = (xff:string, ip:string) { iff(isnotempty(xff) and xff != "-", trim(@"\s+", tostring(split(xff, ",")[0])), ip) };
+  let SrvMap = (ips:dynamic) { DeviceNetworkEvents
+      | where TimeGenerated > ago(lookback)
+      | where ActionType == "InboundConnectionAccepted" and LocalIP in (ips)
+      | summarize SrvHost = take_any(NormHost(DeviceName)) by SrvIP = LocalIP };
+  let IISRaw = materialize(IISWebServers
+      | where TimeGenerated > ago(lookback)
+      | summarize Requests = count(), arg_max(TimeGenerated, HostName) by ServerIP);
+  let IISServers = materialize(IISRaw
+      | join kind=leftouter SrvMap(toscalar(IISRaw | summarize make_set(ServerIP))) on $left.ServerIP == $right.SrvIP
+      | project ServerIP, Site = HostName, HostKey = coalesce(SrvHost, NormHost(HostName)));
+  let IIS = IISWebServers
+      | where TimeGenerated > ago(lookback)
+      | where StatusCode in (404, 206) or (RequestMethod == "POST" and StatusCode == 500 and RequestUri endswith ".aspx")
+      | lookup kind=leftouter (IISServers | project ServerIP, HostKey) on ServerIP
+      | extend HostKey = coalesce(HostKey, NormHost(HostName)), SrcIP = XffIP(XForwardedFor, IISClientIP);
+  let ShortNameProbe = IIS
+      | where StatusCode == 404 and RequestUri matches regex @"~[0-9]"
+      | summarize FirstProbe = min(TimeGenerated), Probe404 = count(), ProbedPaths = make_set(RequestUri, 20) by HostKey, SrcIP;
+  let Partial = IIS
+      | where StatusCode == 206
+      | summarize Last206 = max(TimeGenerated), Partial206 = count(), Bytes206 = sum(ServerBytes), PartialPaths = make_set(RequestUri, 10) by HostKey, SrcIP;
+  let IISHostKeys = IISServers | distinct HostKey;
+  let CleanStops = SecurityEvent
+      | where TimeGenerated > ago(stopLookback)
+      | where EventID == 1100
+      | project StopTime = TimeGenerated, HostKey = NormHost(Computer);
+  let Signals = materialize(union isfuzzy=true
+      (ShortNameProbe
+          | join kind=inner Partial on HostKey, SrcIP
+          | where Last206 >= FirstProbe
+          | project TimeGenerated = FirstProbe, HostKey, SrcIP, Signal = "ShortNameProbeThen206",
+                    Detail = strcat("404x", Probe404, " on ", strcat_array(ProbedPaths, ","), " then 206x", Partial206, " (", Bytes206, " bytes) on ", strcat_array(PartialPaths, ",")),
+                    Weight = iff(Partial206 >= 10, 3, 2)),
+      (SecurityEvent
+          | where TimeGenerated > ago(lookback)
+          | where EventID == 4608
+          | extend HostKey = NormHost(Computer)
+          | where HostKey in (IISHostKeys)
+          | join kind=leftouter CleanStops on HostKey
+          | summarize CleanStop = countif(StopTime between ((TimeGenerated - 30m) .. TimeGenerated)) by HostKey, TimeGenerated
+          | where CleanStop == 0
+          | project TimeGenerated, HostKey, SrcIP = "", Signal = "UnexpectedRestart",
+                    Detail = "4608 start-up without a clean 1100 shutdown (possible HTTP.sys bugcheck 0x3B)", Weight = 2),
+      (DeviceEvents
+          | where TimeGenerated > ago(lookback)
+          | where ActionType == "AntivirusDetection"
+          | extend ThreatName = tostring(AdditionalFields.ThreatName)
+          | where ThreatName has "IISMemLeak"
+          | project TimeGenerated, HostKey = NormHost(DeviceName), SrcIP = RemoteIP, Signal = "Defender_IISMemLeak",
+                    Detail = strcat(ThreatName, " ", FolderPath), Weight = 3),
+      (IIS
+          | where RequestMethod == "POST" and StatusCode == 500
+          | summarize TimeGenerated = min(TimeGenerated), Failures = count(), Pages = make_set(RequestUri, 5) by HostKey, SrcIP
+          | where Failures >= 5
+          | project TimeGenerated, HostKey, SrcIP, Signal = "ViewStatePost500Burst",
+                    Detail = strcat(Failures, " POST->500 on ", strcat_array(Pages, ",")), Weight = 2));
+  let AttackerIPs = toscalar(Signals | where isnotempty(SrcIP) | summarize make_set(SrcIP));
+  let IISActivity = IISWebServers
+      | where TimeGenerated > ago(lookback)
+      | extend SrcIP = XffIP(XForwardedFor, IISClientIP)
+      | where SrcIP in (AttackerIPs)
+      | summarize OriginRequests = count(), UAs = make_set(UserAgent, 5), Users = make_set_if(Username, Username !in ("", "-"), 5) by SrcIP;
+  let WhoByHost = Signals
+      | where isnotempty(SrcIP)
+      | distinct HostKey, SrcIP
+      | join kind=leftouter IISActivity on SrcIP
+      | summarize Who_AttackerIPs = make_set(SrcIP, 10), Who_UserAgents = make_set(UAs, 5),
+                  Who_AuthenticatedUsers = make_set(Users, 5), Who_OriginRequests = sum(OriginRequests)
+                  by HostKey;
+  // ---------- WHAT: commands run by w3wp after a signal ----------
+  let FollowOn = Signals
+      | join kind=inner (
+          DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where InitiatingProcessFileName =~ "w3wp.exe"
+          | where FileName !in~ ("vbc.exe", "csc.exe", "cvtres.exe", "conhost.exe", "WerFault.exe")
+          | project ChildTime = TimeGenerated, HostKey = NormHost(DeviceName), ChildCmd = ProcessCommandLine, ChildAcct = AccountName
+        ) on HostKey
+      | where ChildTime between (TimeGenerated .. (TimeGenerated + 15m))
+      | summarize What_FollowOnCommands = make_set(strcat(format_datetime(ChildTime, "yyyy-MM-dd HH:mm:ss"), " | ", ChildAcct, " | ", ChildCmd), 10),
+                  Who_ExecAccounts = make_set(ChildAcct, 5) by HostKey;
+  // ---------- WHERE / WHY: asset context ----------
+  let Dev = DeviceInfo
+      | where TimeGenerated > ago(lookback + 1d)
+      | summarize arg_max(TimeGenerated, OSPlatform, OSVersion, PublicIP, MachineGroup, ExposureLevel, IsInternetFacing) by HostKey = NormHost(DeviceName)
+      | project HostKey, Where_OS = strcat(OSPlatform, " ", OSVersion), Where_PublicIP = PublicIP, Where_MachineGroup = MachineGroup,
+                Where_Exposure = strcat(ExposureLevel, iff(IsInternetFacing, " / internet-facing", ""));
+  let Vulns = union isfuzzy=true
+      (datatable(DeviceName:string, CveId:string)[]),
+      (DeviceTvmSoftwareVulnerabilities | where CveId in ("CVE-2026-145705", "CVE-2026-142748", "CVE-2026-105519") | project DeviceName, CveId)
+      | summarize Why_OpenCVEs = make_set(CveId) by HostKey = NormHost(DeviceName);
+  let Where = IISServers | summarize Where_ServerIPs = make_set(ServerIP, 5), Where_Sites = make_set(Site, 10) by HostKey;
+  Signals
+  | sort by TimeGenerated asc
+  | summarize When_FirstSeen = min(TimeGenerated), When_LastSeen = max(TimeGenerated), What_Signals = make_set(Signal), Score = sum(Weight),
+              When_Timeline = make_list(strcat(format_datetime(TimeGenerated, "yyyy-MM-dd HH:mm:ss"), " | ", Signal, " | ", SrcIP, " | ", Detail), 20)
+              by HostKey
+  | lookup kind=leftouter WhoByHost on HostKey
+  | lookup kind=leftouter FollowOn on HostKey
+  | lookup kind=leftouter Dev on HostKey
+  | lookup kind=leftouter Vulns on HostKey
+  | lookup kind=leftouter Where on HostKey
+  | extend FollowOnCount = coalesce(array_length(What_FollowOnCommands), 0), When_DurationMin = datetime_diff("minute", When_LastSeen, When_FirstSeen)
+  | extend Severity = iff(Score >= 3 or FollowOnCount > 0, "High", "Medium")
+  | extend Why_Explanation = trim(@"\s+", strcat(
+          iff(set_has_element(What_Signals, "ShortNameProbeThen206"), "iis2bleed: 8.3 probing then 206 responses - web.config/machineKey may have leaked. ", ""),
+          iff(set_has_element(What_Signals, "UnexpectedRestart"), "Unclean restart - possible HTTP.sys crash (0x3B). ", ""),
+          iff(set_has_element(What_Signals, "Defender_IISMemLeak"), "Defender flagged IIS memory-leak exploitation. ", ""),
+          iff(set_has_element(What_Signals, "ViewStatePost500Burst"), "POST->500 burst on .aspx - possible forged ViewState (stolen machineKey). ", ""),
+          iff(FollowOnCount > 0, "w3wp spawned processes after the signal - possible RCE. ", ""),
+          iff(array_length(Why_OpenCVEs) > 0, strcat("Unpatched: ", strcat_array(Why_OpenCVEs, ", "), ". "), "")))
+  | extend RecommendedActions = strcat(
+          iff(FollowOnCount > 0, "1) Isolate the host (selective isolation for production) and collect an investigation package. ", "1) Review the timeline and edge verdicts below. "),
+          "2) Block the attacker IPs at your WAF / perimeter firewall. ",
+          iff(What_Signals has_any ("ShortNameProbeThen206", "Defender_IISMemLeak", "ViewStatePost500Burst"), "3) Rotate the machineKey (all farm nodes) and web.config secrets, invalidate sessions. ", ""),
+          "4) Install the Dec 2026 Windows CU (iis2bleed); interim: disable HTTP/2+HTTP/3 in HTTP.sys.")
+  | extend Summary = strcat(Severity, ": ", strcat_array(What_Signals, " + "), " on ", HostKey, " (", strcat_array(Where_ServerIPs, ","), ") from ",
+          array_length(Who_AttackerIPs), " IP(s) between ", format_datetime(When_FirstSeen, "yyyy-MM-dd HH:mm"),
+          " and ", format_datetime(When_LastSeen, "HH:mm"), " UTC; follow-on commands: ", FollowOnCount)
+  | project Severity, Summary, Score,
+            Who_AttackerIPs, Who_UserAgents, Who_AuthenticatedUsers, Who_ExecAccounts, Who_OriginRequests,
+            What_Signals, What_FollowOnCommands,
+            When_FirstSeen, When_LastSeen, When_DurationMin, When_Timeline,
+            Where_Host = HostKey, Where_ServerIPs, Where_Sites, Where_OS, Where_PublicIP, Where_MachineGroup, Where_Exposure,
+            Why_Explanation, Why_OpenCVEs, RecommendedActions,
+            HostCustomEntity = HostKey, IPCustomEntity = tostring(Who_AttackerIPs[0])
+  | where not(array_length(Who_AttackerIPs) > 0 and array_length(set_difference(Who_AttackerIPs, ExcludedIPs)) == 0)
+  | extend IsHVA = tolower(tostring(split(HostCustomEntity, ".")[0])) in (HighValueAssets)
+  | extend RiskLevel = iff(IsHVA, "Critical", Severity), Severity = iff(IsHVA, "High", Severity)
+references:
+- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145705
+- https://orca.security/resources/blog/iis2bleed-windows-http-sys-flaw-chains-memory-leak-into-unauthenticated-rce-on-iis-servers/

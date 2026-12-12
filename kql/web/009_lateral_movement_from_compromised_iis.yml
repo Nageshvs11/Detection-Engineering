@@ -1,0 +1,191 @@
+title: Discovery and Lateral Movement from a w3wp-Compromised IIS Server (User and IP Context)
+id: 5b02f012-afdd-5fd1-a004-311a36982f49
+status: experimental
+description: >-
+  Seeds IIS servers where w3wp.exe spawned a shell or discovery binary in the last 24 hours (Exchange app pools excluded), then alerts on activity
+  after the seed time: lateral-protocol connections by tooling or Temp-resident binaries, internal scanning (20+ hosts or ports in 10 minutes),
+  domain recon and reverse-shell tooling, and new successful logons from the seed host's IPs on other devices (baselined over 14 days). Every
+  record carries user context (account, domain, SID-based account type, local admin on the target, Security 4672 privileged logon on the target)
+  and IP context (source IP, destination IP, destination host resolved via MDE, port and service). Only evidence newer than the previous run alerts.
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.discovery
+- attack.t1018
+- attack.t1046
+- attack.t1087.002
+- attack.t1482
+- attack.lateral_movement
+- attack.t1021.001
+- attack.t1021.002
+- attack.t1021.006
+- attack.execution
+- attack.t1047
+- attack.privilege_escalation
+- attack.t1078.002
+- cve.2026-142748
+logsource:
+  product: windows
+  service: mde
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: AnalyticRule
+use_case_id: Web-DET-IIS-009_lateral_movement_from_compromised_iis
+schedule: PT1H
+lookback: P14D
+suppress: PT1H
+prerequisites:
+- MDE (DeviceProcessEvents, DeviceNetworkEvents, DeviceNetworkInfo, DeviceLogonEvents)
+- Security 4672 from destination hosts (optional, privileged-logon context)
+watchlists:
+- High-Value-Assets
+falsepositives:
+- IIS-hosted admin tools that legitimately shell out and connect to internal hosts (exclude their app pools)
+level: high
+triage:
+- Read LateralEdges top to bottom (time | vector | src -> dst (host):port [service] | account [type] | process)
+- Reset or disable the listed user accounts, privileged ones first
+- Isolate the IIS host and check destination hosts for follow-on activity
+kql_query: |
+  // Title: IIS-09 - Discovery and Lateral Movement from an IIS Server with w3wp Shell Activity (user + IP context)
+  // Description: Seeds IIS hosts where w3wp spawned a shell/discovery binary in the last 24h (Exchange pools excluded), then
+  //              reports activity after the seed time: lateral-protocol connections by tooling or Temp-resident binaries,
+  //              internal scanning, domain recon / reverse-shell tooling, and new (14d-baselined) successful logons from the
+  //              seed's IPs on other devices. Every record carries WHO (account, domain, SID-based account type, local admin,
+  //              Security 4672 privileged logon on the target) and IP context (source IP, destination IP, resolved destination
+  //              host, port/service). Data: MDE + SecurityEvent only.
+  // Severity: High
+  // MITRE ATT&CK: T1018, T1046, T1087.002, T1482, T1021.002, T1021.006, T1021.001, T1047, T1078.002
+  // Target: Sentinel
+  // Rule type: AnalyticRule
+  // Use case: Web-DET-IIS-009_lateral_movement_from_compromised_iis
+  let HighValueAssets = toscalar(_GetWatchlist('High-Value-Assets') | summarize make_list(tolower(tostring(split(SearchKey, ".")[0]))));
+  let lookback = 24h;
+  let baseline = 14d;
+  let alertWindow = 75m;   // only alert on evidence new since the previous hourly run (+15m ingestion delay)
+  let SeedChildren = dynamic(["cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "net.exe", "net1.exe", "nltest.exe", "certutil.exe",
+      "hostname.exe", "netstat.exe", "route.exe", "systeminfo.exe", "tasklist.exe", "ipconfig.exe"]);
+  let LatPorts = dynamic([22, 88, 135, 139, 389, 445, 636, 1433, 3268, 3389, 5985, 5986, 47001]);
+  let LatTools = dynamic(["powershell.exe", "pwsh.exe", "cmd.exe", "wmic.exe", "net.exe", "net1.exe", "nltest.exe", "psexec.exe", "psexec64.exe",
+      "paexec.exe", "winrs.exe", "mstsc.exe", "sc.exe", "schtasks.exe", "reg.exe", "python.exe", "rundll32.exe", "regsvr32.exe", "bash.exe", "nc.exe", "ncat.exe"]);
+  let OddDirs = dynamic([@"\Windows\Temp\", @"\AppData\Local\Temp\", @"\ProgramData\", @"\Users\Public\", @"\EdgeComponentStaging\", @"\cygwin"]);
+  let Svc = (p:int) { case(p == 445 or p == 139, "SMB", p == 135, "RPC/WMI", p in (5985, 5986, 47001), "WinRM", p == 3389, "RDP", p == 22, "SSH",
+                           p in (389, 636, 3268), "LDAP", p == 88, "Kerberos", p == 1433, "MSSQL", strcat("tcp/", p)) };
+  let AcctType = (sid:string) { case(sid startswith "S-1-5-82-", "IIS AppPool", sid == "S-1-5-18", "SYSTEM", sid == "S-1-5-20", "NetworkService",
+                                     sid == "S-1-5-19", "LocalService", sid startswith "S-1-5-21-", "User", isempty(sid), "Unknown", "Other") };
+  let Seeds = materialize(DeviceProcessEvents
+      | where TimeGenerated > ago(lookback)
+      | where InitiatingProcessFileName =~ "w3wp.exe" and FileName in~ (SeedChildren)
+      | extend AppPool = extract(@'-ap\s+"([^"]+)"', 1, InitiatingProcessCommandLine)
+      | where not(AppPool startswith "MSExchange")
+      | summarize SeedTime = min(TimeGenerated), SeedEvidence = make_set(ProcessCommandLine, 10), SeedAppPools = make_set(AppPool, 5),
+                  SeedAccounts = make_set(strcat(AccountDomain, "\\", AccountName), 5) by DeviceId, SeedHost = DeviceName);
+  let SeedIds = Seeds | project DeviceId;
+  let SeedIPs = materialize(DeviceNetworkInfo
+      | where TimeGenerated > ago(7d)
+      | where DeviceId in (SeedIds)
+      | mv-expand IP = IPAddresses
+      | extend SeedIP = tostring(IP.IPAddress)
+      | where ipv4_is_private(SeedIP)
+      | distinct SeedDeviceId = DeviceId, SeedIP);
+  let SeedIPList = SeedIPs | project SeedIP;
+  // Common record: TimeGenerated, DeviceId, Vector, SrcIP, DstIP, DstHost, DstPort, Service, Account, AccountSid, Process, Detail
+  let LateralConn = DeviceNetworkEvents
+      | where TimeGenerated > ago(lookback)
+      | where DeviceId in (SeedIds)
+      | where RemoteIPType == "Private" and RemotePort in (LatPorts)
+      | where InitiatingProcessFileName in~ (LatTools) or InitiatingProcessFolderPath has_any (OddDirs)
+      | join kind=inner Seeds on DeviceId
+      | where TimeGenerated >= SeedTime
+      | project TimeGenerated, DeviceId, Vector = "LateralProtocolConnection", SrcIP = LocalIP, DstIP = RemoteIP, DstHost = "", DstPort = RemotePort,
+                Service = Svc(RemotePort), Account = strcat(InitiatingProcessAccountDomain, "\\", InitiatingProcessAccountName), AccountSid = InitiatingProcessAccountSid,
+                Process = InitiatingProcessFileName, Detail = strcat(ActionType, " | ", InitiatingProcessCommandLine);
+  let Scan = DeviceNetworkEvents
+      | where TimeGenerated > ago(lookback)
+      | where DeviceId in (SeedIds)
+      | where RemoteIPType == "Private" and ActionType in ("ConnectionFailed", "ConnectionAttempt", "ConnectionSuccess")
+      | where InitiatingProcessFileName !in~ ("svchost.exe", "lsass.exe", "w3wp.exe", "MsSense.exe", "SenseNdr.exe", "System", "ntoskrnl.exe")
+      | join kind=inner Seeds on DeviceId
+      | where TimeGenerated >= SeedTime
+      | summarize Targets = dcount(RemoteIP), Ports = dcount(RemotePort), SampleTargets = make_set(RemoteIP, 10), SrcIP = take_any(LocalIP),
+                  Account = take_any(strcat(InitiatingProcessAccountDomain, "\\", InitiatingProcessAccountName)), AccountSid = take_any(InitiatingProcessAccountSid),
+                  Process = take_any(InitiatingProcessFileName) by DeviceId, InitiatingProcessId, Win = bin(TimeGenerated, 10m)
+      | where Targets >= 20 or Ports >= 20
+      | project TimeGenerated = Win, DeviceId, Vector = "InternalScan", SrcIP, DstIP = strcat_array(SampleTargets, ","), DstHost = "", DstPort = int(null),
+                Service = strcat(Ports, " ports"), Account, AccountSid, Process, Detail = strcat(Process, " hit ", Targets, " hosts / ", Ports, " ports in 10m");
+  let DomainRecon = DeviceProcessEvents
+      | where TimeGenerated > ago(lookback)
+      | where DeviceId in (SeedIds)
+      | where ProcessCommandLine matches regex @"(?i)net1?(\.exe)?\s+(group|user|accounts)\s+.*/domain|nltest(\.exe)?\s+/(dclist|domain_trusts|dsgetdc)|dsquery|adfind|get-ad(user|computer|group|domain)|\[adsisearcher\]|invoke-conptyshell|cygwin|for\s+/l\s+.*ping|test-netconnection\s+.*-port|tcpclient\("
+      | join kind=inner Seeds on DeviceId
+      | where TimeGenerated >= SeedTime
+      | project TimeGenerated, DeviceId, Vector = "DomainReconOrRevShell", SrcIP = "", DstIP = "", DstHost = "", DstPort = int(null), Service = "",
+                Account = strcat(AccountDomain, "\\", AccountName), AccountSid, Process = FileName, Detail = ProcessCommandLine;
+  let NewLogons = union isfuzzy=true
+      (DeviceLogonEvents
+          | where TimeGenerated > ago(baseline)
+          | where ActionType == "LogonSuccess" and LogonType in ("Network", "RemoteInteractive")
+          | where RemoteIP in (SeedIPList)
+          | join kind=inner SeedIPs on $left.RemoteIP == $right.SeedIP
+          | where DeviceId != SeedDeviceId
+          | project TimeGenerated, SeedDeviceId, SrcIP = RemoteIP, Target = DeviceName, DstIP = "", Account = strcat(AccountDomain, "\\", AccountName),
+                    AccountSid, Proto = strcat(LogonType, "/", Protocol), LocalAdmin = IsLocalAdmin)
+      | summarize FirstPair = min(TimeGenerated), SrcIP = take_any(SrcIP), DstIP = take_any(DstIP), AccountSid = take_any(AccountSid),
+                  LocalAdmin = max(toint(LocalAdmin)) by SeedDeviceId, Target, Account, Proto
+      | where FirstPair > ago(lookback)
+      | join kind=inner Seeds on $left.SeedDeviceId == $right.DeviceId
+      | where FirstPair >= SeedTime
+      | project TimeGenerated = FirstPair, DeviceId, Vector = "NewLogonFromSeed", SrcIP, DstIP, DstHost = Target, DstPort = int(null), Service = Proto,
+                Account, AccountSid, Process = "", Detail = strcat(Account, " -> ", Target, " via ", Proto, iff(LocalAdmin == 1, " (LOCAL ADMIN)", ""));
+  let Activity = materialize(union LateralConn, Scan, DomainRecon, NewLogons);
+  // Resolve destination IPs to device names (MDE)
+  let DstIPs = toscalar(Activity | where isnotempty(DstIP) and DstIP !has "," | summarize make_set(DstIP));
+  let IPToHost = DeviceNetworkInfo
+      | where TimeGenerated > ago(7d)
+      | mv-expand IP = IPAddresses
+      | extend Addr = tostring(IP.IPAddress)
+      | where Addr in (DstIPs)
+      | summarize ResolvedHost = take_any(DeviceName) by Addr;
+  // Privileged context from the Security log: account received special privileges (4672, admin-equivalent) on the destination host
+  let PrivLogons = SecurityEvent
+      | where TimeGenerated > ago(lookback)
+      | where EventID == 4672 and SubjectUserSid startswith "S-1-5-21-"
+      | summarize by Sam = tolower(SubjectUserName), PrivHost = tolower(tostring(split(Computer, ".")[0]));
+  let Enriched = Activity
+      | join kind=leftouter IPToHost on $left.DstIP == $right.Addr
+      | extend DstHost = coalesce(DstHost, ResolvedHost), Sam = tolower(tostring(split(Account, "\\")[-1])), AccountType = AcctType(AccountSid)
+      | extend DstHostKey = tolower(tostring(split(DstHost, ".")[0]))
+      | join kind=leftouter PrivLogons on $left.Sam == $right.Sam, $left.DstHostKey == $right.PrivHost
+      | extend Privileged = isnotempty(PrivHost), PrivDetail = strcat("4672 on ", PrivHost)
+      | extend Edge = strcat(format_datetime(TimeGenerated, "yyyy-MM-dd HH:mm:ss"), " | ", Vector, " | ", coalesce(SrcIP, "?"), " -> ", coalesce(DstIP, "-"),
+                             iff(isnotempty(DstHost), strcat(" (", DstHost, ")"), ""), iff(isnotnull(DstPort), strcat(":", DstPort), ""),
+                             iff(isnotempty(Service), strcat(" [", Service, "]"), ""), " | ", Account, " [", AccountType, iff(Privileged == true, " PRIVILEGED", ""), "]",
+                             iff(isnotempty(Process), strcat(" | ", Process), ""));
+  Enriched
+  | sort by TimeGenerated asc
+  | summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Vectors = make_set(Vector),
+              Who_Accounts = make_set_if(strcat(Account, " [", AccountType, "]"), Account != "\\", 15),
+              Who_PrivilegedAccounts = make_set_if(strcat(Account, " (", PrivDetail, ")"), Privileged == true, 10),
+              Who_LocalAdminOn = make_set_if(DstHost, Detail contains "LOCAL ADMIN", 10),
+              IP_SourceIPs = make_set_if(SrcIP, isnotempty(SrcIP), 10), IP_DestinationIPs = make_set_if(DstIP, isnotempty(DstIP), 50),
+              IP_DestinationHosts = make_set_if(DstHost, isnotempty(DstHost), 50), IP_Services = make_set_if(Service, isnotempty(Service), 15),
+              LateralEdges = make_list(Edge, 50),
+              FirstUserAccount = take_anyif(Account, AccountType == "User")
+              by DeviceId
+  | lookup kind=inner Seeds on DeviceId
+  | where LastSeen > ago(alertWindow)
+  | extend Severity = "High"
+  | project Severity, FirstSeen, LastSeen, Vectors,
+            Who_Accounts, Who_PrivilegedAccounts, Who_LocalAdminOn,
+            IP_SourceIPs, IP_DestinationIPs, IP_DestinationHosts, IP_Services, LateralEdges,
+            SeedHost, SeedTime, SeedAppPools, SeedAccounts, SeedEvidence,
+            HostCustomEntity = SeedHost, AccountCustomEntity = coalesce(FirstUserAccount, tostring(Who_Accounts[0])),
+            IPCustomEntity = tostring(IP_SourceIPs[0]), DstHostCustomEntity = tostring(IP_DestinationHosts[0]), DstIPCustomEntity = tostring(IP_DestinationIPs[0])
+  | extend IsHVA = tolower(tostring(split(HostCustomEntity, ".")[0])) in (HighValueAssets)
+  | extend RiskLevel = iff(IsHVA, "Critical", Severity), Severity = iff(IsHVA, "High", Severity)
+references:
+- https://huntress.com/blog/nemesiis-exploitation-iis-aspnet

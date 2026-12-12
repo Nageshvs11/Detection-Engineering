@@ -1,0 +1,104 @@
+title: IIS Path-Equivalence Access-Rule Bypass (CVE-2026-105519 Behaviour)
+id: ad743a76-7606-58d2-8328-66158acc1dd9
+status: experimental
+description: >-
+  Behavioural detection for CVE-2026-105519 (IIS path equivalence bypassing ASP.NET Forms-authentication access rules; exploited, CISA KEV). Microsoft
+  has not published the trigger, so the rule normalises request paths (trailing dot/space, double slash, backslash, ;params, ::$DATA, 8.3 short
+  names) and alerts when the same real client is refused (302/401/403) on a path and then receives 2xx on a non-canonical variant within 30 minutes,
+  or receives an anonymous 2xx on a variant of a path in the optional ProtectedIISPaths watchlist (High) or of an admin-like path (Medium).
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.initial_access
+- attack.t1190
+- cve.2026-105519
+logsource:
+  product: windows
+  service: iis
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: AnalyticRule
+use_case_id: Web-DET-IIS-004_cve_2026_105519_path_equivalence_bypass
+schedule: PT30M
+lookback: PT1H
+suppress: PT1H
+prerequisites:
+- IISWebServers parser with Username populated
+- Optional watchlist ProtectedIISPaths (column Path, lower-case paths behind Forms auth)
+watchlists:
+- Vuln-Scanner-IPs
+- BAS-IPs
+- High-Value-Assets
+- ProtectedIISPaths (optional)
+falsepositives:
+- Applications with legitimate trailing-dot or ;param style paths
+- Admin-like keyword matches on public APIs (Medium only)
+level: high
+triage:
+- Compare NormalisedPaths with VariantPaths to see the bypass form
+- Check what the anonymous 2xx response exposed (admin, upload, export)
+- Confirm the out-of-band update of 10 December 2026 is installed
+- Block the client IP; review the application for follow-on activity
+kql_query: |
+  // Title: IIS-04 - IIS Path-Equivalence Access-Rule Bypass (CVE-2026-105519 behaviour)
+  // Description: Normalises request paths (trailing dot/space, //, backslash, ;params, ::$DATA). Alerts when (a) the same real
+  //              client is refused (302/401/403) on a path and then gets a 2xx on a non-canonical variant within 30m, or (b) an
+  //              anonymous 2xx is returned on a variant of a watchlisted (ProtectedIISPaths, optional) or admin-like path.
+  // Severity: High (deny->allow or protected path) / Medium (anonymous 2xx on admin-like variant)
+  // MITRE ATT&CK: T1190
+  // Target: Sentinel
+  // Rule type: AnalyticRule
+  // Use case: Web-DET-IIS-004_cve_2026_105519_path_equivalence_bypass
+  let ExcludedIPs = set_union(toscalar(_GetWatchlist('Vuln-Scanner-IPs') | summarize make_list(SearchKey)), toscalar(_GetWatchlist('BAS-IPs') | summarize make_list(SearchKey)));
+  let HighValueAssets = toscalar(_GetWatchlist('High-Value-Assets') | summarize make_list(tolower(tostring(split(SearchKey, ".")[0]))));
+  let lookback = 1h;
+  // Optional watchlist: works whether or not ProtectedIISPaths exists (empty list when missing)
+  let ProtectedPaths = toscalar(union isfuzzy=true
+          (datatable(Path:string)[]),
+          (_GetWatchlist("ProtectedIISPaths") | project Path = coalesce(tostring(column_ifexists("Path", "")), tostring(column_ifexists("SearchKey", ""))))
+      | where isnotempty(Path)
+      | summarize make_set(tolower(Path)));
+  let AdminLike = dynamic(["admin", "manage", "upload", "export", "api", "config", "settings", "dashboard", "account", "users", "backup", "handler"]);
+  let Req = IISWebServers
+      | where TimeGenerated > ago(lookback)
+      | where StatusCode in (302, 401, 403) or StatusCode between (200 .. 299)
+      | extend ClientIP = iff(isnotempty(XForwardedFor) and XForwardedFor != "-", trim(@"\s+", tostring(split(XForwardedFor, ",")[0])), IISClientIP)
+      | extend RawPath = RequestUri, LowerPath = tolower(RequestUri)
+      // normalise: backslash -> slash, drop ::$DATA and ;params, collapse //, strip trailing dots/spaces per segment
+      | extend Norm = replace_regex(replace_regex(replace_string(LowerPath, @"\", "/"), @"::\$data", ""), @";[^/]*", "")
+      | extend Norm = replace_regex(replace_regex(Norm, @"/{2,}", "/"), @"[. ]+(/|$)", @"\1")
+      | extend EquivVariant = LowerPath != Norm, ShortName = RawPath matches regex @"~[0-9]",
+               Anonymous = isempty(Username) or Username == "-"
+      | project TimeGenerated, Host = HostName, ClientIP, Method = RequestMethod, RawPath, Norm, Status = StatusCode,
+                EquivVariant, ShortName, Anonymous, UserAgent;
+  let Refused = Req
+      | where Status in (302, 401, 403)
+      | summarize RefusedAt = min(TimeGenerated) by Host, ClientIP, Norm;
+  let Allowed = Req
+      | where Status between (200 .. 299);
+  let DenyThenAllow = Allowed
+      | where EquivVariant or ShortName
+      | join kind=inner Refused on Host, ClientIP, Norm
+      | where TimeGenerated between (RefusedAt .. (RefusedAt + 30m))
+      | extend Pattern = "DenyThenAllow";
+  let ProtectedAnon = Allowed
+      | where (EquivVariant or ShortName) and Anonymous
+      | where Norm in (ProtectedPaths) or Norm has_any (AdminLike)
+      | extend Pattern = iff(Norm in (ProtectedPaths), "AnonOnProtectedPath", "AnonOnAdminLikeVariant");
+  union DenyThenAllow, ProtectedAnon
+  | summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Hits = count(), Patterns = make_set(Pattern),
+              NormalisedPaths = make_set(Norm, 10), VariantPaths = make_set(RawPath, 10), Methods = make_set(Method),
+              UserAgents = make_set(UserAgent, 5), Host = take_any(Host)
+              by ClientIP
+  | extend Severity = iff(Patterns has_any ("DenyThenAllow", "AnonOnProtectedPath"), "High", "Medium")
+  | extend HostCustomEntity = Host, IPCustomEntity = ClientIP
+  | where ClientIP !in (ExcludedIPs)
+  | extend IsHVA = tolower(tostring(split(HostCustomEntity, ".")[0])) in (HighValueAssets)
+  | extend RiskLevel = iff(IsHVA, "Critical", Severity), Severity = iff(IsHVA, "High", Severity)
+references:
+- https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519
+- https://www.cisa.gov/known-exploited-vulnerabilities-catalog

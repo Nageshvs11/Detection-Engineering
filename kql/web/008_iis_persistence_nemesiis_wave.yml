@@ -1,0 +1,157 @@
+title: NemesIIS-Wave Persistence on IIS Servers
+id: f051776d-c3b2-5d56-9ab5-1a269ef63c35
+status: experimental
+description: >-
+  Campaign-specific persistence from the NemesIIS wave (MicrosoftEdgeUpdateTask<4hex> tasks, Startup MicrosoftEdgeUpdate.cmd / <8hex>_svc.cmd,
+  ProgramData\netsvc, EdgeComponentStaging, svchost / conhost / iis2 / nm-helper outside System32), webshells written by anything other than w3wp
+  (_vti_<6hex>.aspx and scripts in aspnet_client, system_web, App_Start, Config), scheduled tasks or IIS module installs from IIS app-pool context,
+  applicationHost.config tampering from IIS context or Temp, and non-GPO Defender exclusions on IIS hosts. Tuned against a 30-day production run:
+  Windows Update / CBS staging of system binaries, msiexec-created Startup shortcuts and SCCM IIS authentication modules are excluded narrowly
+  (folder AND writer process).
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.persistence
+- attack.t1053.005
+- attack.t1547.001
+- attack.t1505.003
+- attack.t1505.004
+- attack.defense_evasion
+- attack.t1562.001
+- attack.t1036.005
+- cve.2026-142748
+logsource:
+  product: windows
+  service: mde
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: AnalyticRule
+use_case_id: Web-DET-IIS-008_iis_persistence_nemesiis_wave
+schedule: PT1H
+lookback: P7D
+suppress: PT1H
+prerequisites:
+- MDE (DeviceProcessEvents, DeviceFileEvents, DeviceRegistryEvents, DeviceEvents)
+- Security 4698 (optional)
+watchlists:
+- High-Value-Assets
+falsepositives:
+- Approved agents creating Startup shortcuts (add the process name to ApprovedStartupWriters)
+- Approved IIS native modules (add to ApprovedIISModules with their vendor path)
+level: high
+triage:
+- 'CampaignHits > 0 means campaign tradecraft: isolate'
+- Do not trust file timestamps (one webshell was backdated about 18 years)
+- Remove tasks, Startup items, exclusions and webshells; then rebuild if anything beyond discovery ran
+kql_query: |
+  // Title: IIS-08 - NemesIIS-Wave Persistence on IIS Servers
+  // Description: Campaign-specific persistence (MicrosoftEdgeUpdateTask<4hex>, Startup MicrosoftEdgeUpdate.cmd / <8hex>_svc.cmd,
+  //              ProgramData\netsvc, EdgeComponentStaging, masquerading svchost/conhost/iis2/nm-helper outside System32),
+  //              webshells written by anything other than w3wp (_vti_<6hex>.aspx, scripts in aspnet_client/system_web/
+  //              App_Start/Config), scheduled tasks or IIS module installs from IIS app-pool context, and non-GPO Defender
+  //              exclusions on IIS hosts. Generic persistence on non-IIS hosts is left to existing rules.
+  // Severity: High (campaign artefact, webshell, IIS-context task/module) / Medium (other persistence on an IIS host)
+  // MITRE ATT&CK: T1053.005, T1547.001, T1505.003, T1505.004, T1562.001, T1036.005
+  // Target: Sentinel
+  // Rule type: AnalyticRule
+  // Use case: Web-DET-IIS-008_iis_persistence_nemesiis_wave
+  let HighValueAssets = toscalar(_GetWatchlist('High-Value-Assets') | summarize make_list(tolower(tostring(split(SearchKey, ".")[0]))));
+  let lookback = 1h;
+  let NormHost = (h:string) { tolower(tostring(split(h, ".")[0])) };
+  let IISHosts = DeviceProcessEvents
+      | where TimeGenerated > ago(7d)
+      | where FileName =~ "w3wp.exe"
+      | distinct DeviceId;
+  let CampaignRegex = @"(?i)MicrosoftEdgeUpdateTask[0-9a-f]{4}$|\\programdata\\netsvc|edgecomponentstaging|nm-helper|netsvc\.exe|netsrv\.exe|iis2\.exe|finalnimagent|\\windows\\temp\\svchost\.exe|--bypass|_vti_[0-9a-f]{6}\.aspx|[0-9a-f]{8}_svc\.cmd|MicrosoftEdgeUpdate\.cmd";
+  let IISCtx = (sid:string, parent:string) { sid startswith "S-1-5-82-" or parent =~ "w3wp.exe" };
+  // Approved software that legitimately writes Startup-folder shortcuts (only honoured when the writer runs from Program Files)
+  let ApprovedStartupWriters = dynamic([]);   // e.g. ["vendoragenttray.exe"]: process names of approved software that create Startup shortcuts
+  // Windows Update / CBS servicing unpacks system binaries (conhost.exe etc.) into staging folders - excluded only for servicing writers
+  let ServicingWriters = dynamic(["tiworker.exe", "trustedinstaller.exe", "wuaucltcore.exe", "dismhost.exe", "svchost.exe", "msiexec.exe"]);
+  let ServicingDirs = dynamic([@"\Windows\SoftwareDistribution\", @"\Windows\CbsTemp\", @"\$WinREAgent\", @"\Windows\servicing\", @"\Windows\Installer\"]);
+  // Approved IIS native modules (SCCM client re-registers these on DPs/MPs) - excluded only when loaded from their vendor folders
+  let ApprovedIISModules = dynamic(["SCCMDeviceCertAuthModule", "SCCMContentAuthModule"]);
+  let ApprovedModulePaths = dynamic([@"\SMS_CCM\", @"\Windows\CCM\", @"\Windows\System32\inetsrv\"]);
+  let Tasks = union isfuzzy=true
+      (DeviceEvents
+          | where TimeGenerated > ago(lookback)
+          | where ActionType == "ScheduledTaskCreated"
+          | extend TaskName = tostring(AdditionalFields.TaskName), TaskContent = tostring(AdditionalFields.TaskContent)
+          | extend Campaign = TaskName matches regex CampaignRegex or TaskContent matches regex CampaignRegex,
+                   Ctx = IISCtx(InitiatingProcessAccountSid, InitiatingProcessParentFileName)
+          | where Campaign or Ctx
+              or TaskContent matches regex @"(?i)\\(windows\\temp|appdata\\local\\temp|users\\public|programdata)\\[^<]+\.(exe|cmd|bat|ps1|vbs|dll)"
+          | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName, Persistence = "ScheduledTask",
+                    Evidence = strcat(TaskName, " | ", substring(TaskContent, 0, 300)), Account = InitiatingProcessAccountName,
+                    Campaign = Campaign or Ctx),
+      (SecurityEvent
+          | where TimeGenerated > ago(lookback)
+          | where EventID == 4698
+          | extend TaskName = extract(@'<Data Name="TaskName">([^<]+)</Data>', 1, EventData)
+          | where TaskName matches regex CampaignRegex or EventData matches regex CampaignRegex or SubjectUserSid startswith "S-1-5-82-"
+          | project TimeGenerated, DeviceId = "", HostKey = NormHost(Computer), Host = Computer, Persistence = "ScheduledTask4698",
+                    Evidence = TaskName, Account = strcat(SubjectDomainName, "\\", SubjectUserName), Campaign = true);
+  let Files = DeviceFileEvents
+      | where TimeGenerated > ago(lookback)
+      | where ActionType in ("FileCreated", "FileRenamed", "FileModified")
+      | extend Ext = tolower(extract(@"\.([A-Za-z0-9]{1,6})$", 1, FileName))
+      | extend Startup = FolderPath has @"\Start Menu\Programs\Startup\" and Ext in ("cmd", "bat", "ps1", "vbs", "js", "exe", "lnk", "hta")
+                         and not(InitiatingProcessFileName in~ (ApprovedStartupWriters) and InitiatingProcessFolderPath has @"\Program Files")
+                         and not(Ext == "lnk" and InitiatingProcessFileName =~ "msiexec.exe"),   // installer-created shortcuts
+               WebShell = InitiatingProcessFileName !~ "w3wp.exe"     // w3wp-written web files: use a dedicated w3wp file-write rule
+                          and (FileName matches regex @"(?i)^_vti_[0-9a-f]{6}\.aspx$"
+                               or (Ext in ("aspx", "ashx", "asmx", "asp") and FolderPath has_any (@"\aspnet_client\", @"\system_web\", @"\App_Start\", @"\wwwroot\Config\"))),
+               Masq = FolderPath has_any (@"\ProgramData\netsvc\", @"\EdgeComponentStaging\")
+                      or (FileName in~ ("svchost.exe", "conhost.exe", "iis2.exe", "nm-helper.exe", "netsvc.exe", "netsrv.exe", "gp.exe")
+                          and not(FolderPath startswith @"C:\Windows\System32\" or FolderPath startswith @"C:\Windows\SysWOW64\" or FolderPath startswith @"C:\Windows\WinSxS\")
+                          and not(FolderPath has_any (ServicingDirs) and InitiatingProcessFileName in~ (ServicingWriters)))
+      | where Startup or WebShell or Masq
+      | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName,
+                Persistence = case(WebShell, "WebShell", Startup, "StartupFolder", "MasqueradeBinaryDrop"),
+                Evidence = strcat(FolderPath, " | by ", InitiatingProcessFileName, " | SHA256 ", SHA256), Account = InitiatingProcessAccountName,
+                Campaign = WebShell or FolderPath matches regex CampaignRegex or FileName matches regex CampaignRegex;
+  let DefenderExcl = union isfuzzy=true
+      (DeviceRegistryEvents
+          | where TimeGenerated > ago(lookback)
+          | where ActionType in ("RegistryValueSet", "RegistryKeyCreated")
+          | where RegistryKey has @"\Windows Defender\Exclusions\" and RegistryKey !has @"\Policies\"
+          | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName, Persistence = "DefenderExclusion",
+                    Evidence = strcat(RegistryKey, " | ", RegistryValueName, " | by ", InitiatingProcessCommandLine), Account = InitiatingProcessAccountName,
+                    Campaign = RegistryValueName matches regex CampaignRegex),
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where ProcessCommandLine matches regex @"(?i)(add|set)-mppreference\s+.*-exclusion(path|process|extension)"
+          | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName, Persistence = "DefenderExclusion",
+                    Evidence = ProcessCommandLine, Account = AccountName,
+                    Campaign = ProcessCommandLine matches regex CampaignRegex or IISCtx(InitiatingProcessAccountSid, InitiatingProcessParentFileName));
+  let IISModule = union isfuzzy=true
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where FileName =~ "appcmd.exe" and ProcessCommandLine matches regex @"(?i)(install\s+module|add\s+module|/\+\[name=.*globalmodules|set\s+config\s+.*-section:(system\.webserver/)?(globalmodules|modules))"
+          | where not(ProcessCommandLine has_any (ApprovedIISModules) and (ProcessCommandLine has "uninstall module" or ProcessCommandLine has_any (ApprovedModulePaths)))
+          | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName, Persistence = "IISModuleInstall",
+                    Evidence = ProcessCommandLine, Account = AccountName,
+                    Campaign = IISCtx(InitiatingProcessAccountSid, InitiatingProcessParentFileName) or InitiatingProcessFolderPath has_any (@"\Windows\Temp\", @"\ProgramData\")),
+      (DeviceFileEvents
+          | where TimeGenerated > ago(lookback)
+          | where FileName =~ "applicationHost.config" and ActionType in ("FileModified", "FileCreated")
+          | where IISCtx(InitiatingProcessAccountSid, InitiatingProcessParentFileName)
+              or InitiatingProcessFolderPath has_any (@"\Windows\Temp\", @"\AppData\Local\Temp\", @"\ProgramData\", @"\Users\Public\")
+          | project TimeGenerated, DeviceId, HostKey = NormHost(DeviceName), Host = DeviceName, Persistence = "ApplicationHostConfigTamper",
+                    Evidence = strcat("Modified by ", InitiatingProcessCommandLine), Account = InitiatingProcessAccountName, Campaign = true);
+  union Tasks, Files, DefenderExcl, IISModule
+  | where DeviceId in (IISHosts) or Campaign
+  | summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Events = count(), PersistenceTypes = make_set(Persistence),
+              CampaignHits = countif(Campaign), Accounts = make_set(Account, 5), Evidence = make_set(Evidence, 25), Host = take_any(Host)
+              by HostKey
+  | extend Severity = iff(CampaignHits > 0, "High", "Medium")
+  | extend HostCustomEntity = Host, AccountCustomEntity = tostring(Accounts[0])
+  | extend IsHVA = tolower(tostring(split(HostCustomEntity, ".")[0])) in (HighValueAssets)
+  | extend RiskLevel = iff(IsHVA, "Critical", Severity), Severity = iff(IsHVA, "High", Severity)
+references:
+- https://huntress.com/blog/nemesiis-exploitation-iis-aspnet
+- https://sophos.com/en-us/blog/nemesiis-exploitation-targets-asp-net-machine-keys

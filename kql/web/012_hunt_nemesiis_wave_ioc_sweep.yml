@@ -1,0 +1,72 @@
+title: Hunt - NemesIIS-Wave Network IOC Sweep
+id: 4e0e206f-365d-58a1-a39d-0806bfc08d86
+status: experimental
+description: >-
+  Sweeps MDE network and process events and IIS requests for the network IOCs Huntress and Sophos published in clear text (December 2026). Hash
+  IOCs are not inlined; load the full CSVs from the Huntress and Sophos GitHub IOC repositories into a watchlist. Run from 2026-12-08 00:00 UTC.
+author: Nagesh Venkataraman
+date: 2026/12/12
+modified: 2026/12/12
+tags:
+- attack.command_and_control
+- attack.t1071
+- attack.t1105
+- attack.initial_access
+- attack.t1190
+- attack.impact
+- attack.t1496
+- cve.2026-142748
+logsource:
+  product: windows
+  service: mde
+detection:
+  selection:
+    DeviceName|HostName: '*'
+  condition: selection
+platform: sentinel
+rule_type: HuntingQuery
+use_case_id: Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep
+prerequisites:
+- MDE
+- IISWebServers parser
+watchlists: []
+falsepositives:
+- Shared hosting / CDN IPs can be reused; confirm with process context
+level: medium
+triage:
+- Any MDE-Network or MDE-Process hit on a server = investigate as compromise
+- IIS hits show exploitation attempts from known infrastructure
+kql_query: |
+  // Title: HUNT-10 - NemesIIS-Wave Network IOC Sweep (MDE + IIS logs)
+  // Description: Network IOCs published in clear text by Huntress and Sophos (December 2026) across MDE network events and IIS
+  //              requests (real client IP via XForwardedFor). Hash IOCs are not inlined: load the full CSVs from the Huntress
+  //              and Sophos GitHub IOC repositories into a watchlist. Run from 2026-12-08 00:00 UTC.
+  // MITRE ATT&CK: T1071, T1105, T1190, T1496
+  // Target: Sentinel
+  // Rule type: HuntingQuery
+  // Use case: Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep
+  let lookback = 14d;
+  let IocIPs = dynamic(["129.226.91.205", "38.102.85.181", "45.39.198.18", "149.104.111.71", "149.56.17.168", "134.255.225.217",
+      "180.71.194.241", "38.242.137.130", "59.96.60.100", "132.243.175.158", "104.243.43.115"]);
+  let IocDomains = dynamic(["45-39-198-18.sslip.io", "kaquanhao.oss-cn-hongkong.aliyuncs.com", "f1push-eino.workers.dev", "un.info.np", "moneroocean.stream"]);
+  union isfuzzy=true
+      (DeviceNetworkEvents
+          | where TimeGenerated > ago(lookback)
+          | where RemoteIP in (IocIPs) or RemoteUrl has_any (IocDomains)
+          | project TimeGenerated, Source = "MDE-Network", Host = DeviceName, Indicator = iff(isnotempty(RemoteUrl), RemoteUrl, RemoteIP),
+                    Detail = strcat(InitiatingProcessFileName, " | ", InitiatingProcessCommandLine)),
+      (DeviceProcessEvents
+          | where TimeGenerated > ago(lookback)
+          | where ProcessCommandLine has_any (IocDomains) or ProcessCommandLine has_any (IocIPs)
+          | project TimeGenerated, Source = "MDE-Process", Host = DeviceName, Indicator = "IOC in command line", Detail = ProcessCommandLine),
+      (IISWebServers
+          | where TimeGenerated > ago(lookback)
+          | extend ClientIP = iff(isnotempty(XForwardedFor) and XForwardedFor != "-", trim(@"\s+", tostring(split(XForwardedFor, ",")[0])), IISClientIP)
+          | where ClientIP in (IocIPs) or IISClientIP in (IocIPs)
+          | project TimeGenerated, Source = "IIS", Host = HostName, Indicator = ClientIP, Detail = strcat(RequestMethod, " ", RequestUri, " ", StatusCode))
+  | summarize FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Hits = count(), Indicators = make_set(Indicator, 20), Details = make_set(Detail, 10)
+      by Source, Host
+  | extend HostCustomEntity = Host
+references:
+- https://huntress.com/blog/nemesiis-exploitation-iis-aspnet
+- https://sophos.com/en-us/blog/nemesiis-exploitation-targets-asp-net-machine-keys
