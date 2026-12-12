@@ -43,6 +43,19 @@ All rules are authored as `.yml` files following the Sigma YAML schema. KQL rule
 | `kql/windows/001_pass_the_hash_ntlm_lateral_movement.yml` | OS-DET-WIN-001 | T1550.002 — Pass the Hash | Sentinel / Defender XDR | High / Critical |
 | `kql/windows/002_handala_wiper_chain.yml` | OS-DET-WIN-002 | T1485 — Data Destruction | Sentinel / Defender XDR | Critical |
 | `kql/cloud/001_impossible_travel_login.yml` | Cloud-DET-Azure-001 | T1078.004 — Cloud Accounts | Sentinel | High / Critical |
+| `kql/web/001_nemesiis_exploit_request_markers.yml` | Web-DET-IIS-001 | T1190 — Initial access — NemesIIS exploit request markers (CVE-2026-142748) | Sentinel | Medium / High |
+| `kql/web/002_nemesiis_exploit_confirmed_on_host.yml` | Web-DET-IIS-002 | T1190 · T1127 · T1059.003 — Exploit confirmed on host — carrier read → runtime compile → shell | Sentinel | High |
+| `kql/web/003_iis2bleed_leak_and_viewstate_abuse.yml` | Web-DET-IIS-003 | T1190 · T1552.001 · T1499 · T1078 — iis2bleed leak + stolen-machineKey ViewState abuse (CVE-2026-145705) | Sentinel | Medium / High |
+| `kql/web/004_cve_2026_105519_path_equivalence_bypass.yml` | Web-DET-IIS-004 | T1190 — IIS path-equivalence access-rule bypass (CVE-2026-105519) | Sentinel | Medium / High |
+| `kql/web/005_nemesiis_post_exploitation_execution.yml` | Web-DET-IIS-005 | T1059.003 · T1059.001 · T1033 · T1082 · T1105 · T1140 — NemesIIS post-exploitation — markers, loader, ingress | Sentinel | High |
+| `kql/web/006_iis_key_material_and_secret_theft.yml` | Web-DET-IIS-006 | T1552.001 · T1552.002 · T1552.005 · T1560.001 — machineKey, config secret and cloud-token theft | Sentinel | Medium / High |
+| `kql/web/007_iis_apppool_to_system_potato.yml` | Web-DET-IIS-007 | T1134.001 · T1068 · T1127 — App-pool → SYSTEM privilege escalation (Potato family) | Sentinel | High |
+| `kql/web/008_iis_persistence_nemesiis_wave.yml` | Web-DET-IIS-008 | T1053.005 · T1547.001 · T1505.003 · T1505.004 · T1562.001 · T1036.005 — NemesIIS-wave persistence on IIS servers | Sentinel | Medium / High |
+| `kql/web/009_lateral_movement_from_compromised_iis.yml` | Web-DET-IIS-009 | T1018 · T1046 · T1087.002 · T1482 · T1021.001/.002/.006 · T1047 · T1078.002 — Discovery and lateral movement from a compromised IIS server | Sentinel | High |
+| `kql/web/010_hunt_iis2bleed_5w_investigation.yml` | Web-DET-IIS-010 | T1190 · T1552.001 · T1499 — Hunt — iis2bleed / machineKey abuse 5W investigation (7d) | Sentinel | Hunting |
+| `kql/web/011_hunt_lateral_movement_user_ip_context.yml` | Web-DET-IIS-011 | T1018 · T1046 · T1021.002/.006 · T1078.002 — Hunt — lateral movement with user and IP context (7d) | Sentinel | Hunting |
+| `kql/web/012_hunt_nemesiis_wave_ioc_sweep.yml` | Web-DET-IIS-012 | T1071 · T1105 · T1190 · T1496 — Hunt — NemesIIS-wave network IOC sweep | Sentinel | Hunting |
+| `kql/web/013_hunt_iis_dec2026_cve_exposure.yml` | Web-DET-IIS-013 | T1190 — Hunt — devices still exposed to the Dec 2026 IIS CVEs (TVM) | Sentinel | Hunting |
 
 ### Sigma Rules (`rules/`)
 
@@ -234,6 +247,39 @@ All rules — KQL, SPL, and Sigma — are authored as `.yml` files following the
 | T1003.006 | DCSync | `OS-DET-AD-001_dcsync_non_dc` |
 | T1550.002 | Pass the Hash | `OS-DET-WIN-001_pass_the_hash_ntlm_lateral_movement` |
 | T1621 | MFA Request Generation | `Identity-DET-Azure-002_mfa_fatigue_adfs_push_bombing` |
+| T1018 | Remote System Discovery | `Web-DET-IIS-009_lateral_movement_from_compromised_iis`, `Web-DET-IIS-011_hunt_lateral_movement_user_ip_context` |
+| T1021.001 | Remote Desktop Protocol | `Web-DET-IIS-009_lateral_movement_from_compromised_iis` |
+| T1021.002 | SMB/Windows Admin Shares | `Web-DET-IIS-009_lateral_movement_from_compromised_iis`, `Web-DET-IIS-011_hunt_lateral_movement_user_ip_context` |
+| T1021.006 | Windows Remote Management | `Web-DET-IIS-009_lateral_movement_from_compromised_iis`, `Web-DET-IIS-011_hunt_lateral_movement_user_ip_context` |
+| T1033 | System Owner/User Discovery | `Web-DET-IIS-005_nemesiis_post_exploitation_execution` |
+| T1036.005 | Match Legitimate Resource Name or Location | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
+| T1046 | Network Service Discovery | `Web-DET-IIS-009_lateral_movement_from_compromised_iis`, `Web-DET-IIS-011_hunt_lateral_movement_user_ip_context` |
+| T1047 | Windows Management Instrumentation | `Web-DET-IIS-009_lateral_movement_from_compromised_iis` |
+| T1053.005 | Scheduled Task | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
+| T1059.001 | PowerShell | `Web-DET-IIS-005_nemesiis_post_exploitation_execution` |
+| T1059.003 | Windows Command Shell | `Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host`, `Web-DET-IIS-005_nemesiis_post_exploitation_execution` |
+| T1068 | Exploitation for Privilege Escalation | `Web-DET-IIS-007_iis_apppool_to_system_potato` |
+| T1071 | Application Layer Protocol | `Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep` |
+| T1078 | Valid Accounts | `Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse` |
+| T1078.002 | Domain Accounts | `Web-DET-IIS-009_lateral_movement_from_compromised_iis`, `Web-DET-IIS-011_hunt_lateral_movement_user_ip_context` |
+| T1082 | System Information Discovery | `Web-DET-IIS-005_nemesiis_post_exploitation_execution` |
+| T1087.002 | Domain Account | `Web-DET-IIS-009_lateral_movement_from_compromised_iis` |
+| T1105 | Ingress Tool Transfer | `Web-DET-IIS-005_nemesiis_post_exploitation_execution`, `Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep` |
+| T1127 | Trusted Developer Utilities Proxy Execution | `Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host`, `Web-DET-IIS-007_iis_apppool_to_system_potato` |
+| T1134.001 | Token Impersonation/Theft | `Web-DET-IIS-007_iis_apppool_to_system_potato` |
+| T1140 | Deobfuscate/Decode Files or Information | `Web-DET-IIS-005_nemesiis_post_exploitation_execution` |
+| T1190 | Exploit Public-Facing Application | `Web-DET-IIS-001_nemesiis_exploit_request_markers`, `Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host`, `Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse`, `Web-DET-IIS-004_cve_2026_105519_path_equivalence_bypass`, `Web-DET-IIS-010_hunt_iis2bleed_5w_investigation`, `Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep`, `Web-DET-IIS-013_hunt_iis_dec2026_cve_exposure` |
+| T1482 | Domain Trust Discovery | `Web-DET-IIS-009_lateral_movement_from_compromised_iis` |
+| T1496 | Resource Hijacking | `Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep` |
+| T1499 | Endpoint Denial of Service | `Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse`, `Web-DET-IIS-010_hunt_iis2bleed_5w_investigation` |
+| T1505.003 | Web Shell | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
+| T1505.004 | IIS Components | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
+| T1547.001 | Registry Run Keys / Startup Folder | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
+| T1552.001 | Credentials In Files | `Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse`, `Web-DET-IIS-006_iis_key_material_and_secret_theft`, `Web-DET-IIS-010_hunt_iis2bleed_5w_investigation` |
+| T1552.002 | Credentials in Registry | `Web-DET-IIS-006_iis_key_material_and_secret_theft` |
+| T1552.005 | Cloud Instance Metadata API | `Web-DET-IIS-006_iis_key_material_and_secret_theft` |
+| T1560.001 | Archive via Utility | `Web-DET-IIS-006_iis_key_material_and_secret_theft` |
+| T1562.001 | Impair Defenses: Disable or Modify Tools | `Web-DET-IIS-008_iis_persistence_nemesiis_wave` |
 
 ---
 
