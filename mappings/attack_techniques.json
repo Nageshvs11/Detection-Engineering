@@ -16,7 +16,10 @@
       "persistence",
       "privilege-escalation"
     ],
-    "url": "https://attack.mitre.org/techniques/T1053/005"
+    "url": "https://attack.mitre.org/techniques/T1053/005",
+    "rules": [
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
+    ]
   },
   "T1205.002": {
     "name": "Socket Filters",
@@ -34,7 +37,10 @@
     "tactics": [
       "collection"
     ],
-    "url": "https://attack.mitre.org/techniques/T1560/001"
+    "url": "https://attack.mitre.org/techniques/T1560/001",
+    "rules": [
+      "Web-DET-IIS-006_iis_key_material_and_secret_theft"
+    ]
   },
   "T1021.005": {
     "name": "VNC",
@@ -50,7 +56,10 @@
     "tactics": [
       "execution"
     ],
-    "url": "https://attack.mitre.org/techniques/T1047"
+    "url": "https://attack.mitre.org/techniques/T1047",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis"
+    ]
   },
   "T1687": {
     "name": "Exploitation for Defense Impairment",
@@ -100,7 +109,10 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1033"
+    "url": "https://attack.mitre.org/techniques/T1033",
+    "rules": [
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution"
+    ]
   },
   "T1583": {
     "name": "Acquire Infrastructure",
@@ -686,7 +698,10 @@
     "tactics": [
       "credential-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1552/005"
+    "url": "https://attack.mitre.org/techniques/T1552/005",
+    "rules": [
+      "Web-DET-IIS-006_iis_key_material_and_secret_theft"
+    ]
   },
   "T1555.002": {
     "name": "Securityd Memory",
@@ -743,7 +758,10 @@
     "tactics": [
       "stealth"
     ],
-    "url": "https://attack.mitre.org/techniques/T1036/005"
+    "url": "https://attack.mitre.org/techniques/T1036/005",
+    "rules": [
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
+    ]
   },
   "T1587.003": {
     "name": "Digital Certificates",
@@ -859,7 +877,10 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1087/002"
+    "url": "https://attack.mitre.org/techniques/T1087/002",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis"
+    ]
   },
   "T1547.014": {
     "name": "Active Setup",
@@ -1270,7 +1291,10 @@
     "tactics": [
       "credential-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1552/002"
+    "url": "https://attack.mitre.org/techniques/T1552/002",
+    "rules": [
+      "Web-DET-IIS-006_iis_key_material_and_secret_theft"
+    ]
   },
   "T1135": {
     "name": "Network Share Discovery",
@@ -1350,7 +1374,10 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1082"
+    "url": "https://attack.mitre.org/techniques/T1082",
+    "rules": [
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution"
+    ]
   },
   "T1071": {
     "name": "Application Layer Protocol",
@@ -1358,7 +1385,10 @@
     "tactics": [
       "command-and-control"
     ],
-    "url": "https://attack.mitre.org/techniques/T1071"
+    "url": "https://attack.mitre.org/techniques/T1071",
+    "rules": [
+      "Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep"
+    ]
   },
   "T1574.014": {
     "name": "AppDomainManager",
@@ -1565,7 +1595,10 @@
     "tactics": [
       "stealth"
     ],
-    "url": "https://attack.mitre.org/techniques/T1140"
+    "url": "https://attack.mitre.org/techniques/T1140",
+    "rules": [
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution"
+    ]
   },
   "T1137.005": {
     "name": "Outlook Rules",
@@ -1622,7 +1655,16 @@
     "tactics": [
       "initial-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1190"
+    "url": "https://attack.mitre.org/techniques/T1190",
+    "rules": [
+      "Web-DET-IIS-001_nemesiis_exploit_request_markers",
+      "Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host",
+      "Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse",
+      "Web-DET-IIS-004_cve_2026_105519_path_equivalence_bypass",
+      "Web-DET-IIS-010_hunt_iis2bleed_5w_investigation",
+      "Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep",
+      "Web-DET-IIS-013_hunt_iis_dec2026_cve_exposure"
+    ]
   },
   "T1558": {
     "name": "Steal or Forge Kerberos Tickets",
@@ -1929,7 +1971,11 @@
     "tactics": [
       "lateral-movement"
     ],
-    "url": "https://attack.mitre.org/techniques/T1021/002"
+    "url": "https://attack.mitre.org/techniques/T1021/002",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis",
+      "Web-DET-IIS-011_hunt_lateral_movement_user_ip_context"
+    ]
   },
   "T1525": {
     "name": "Implant Internal Image",
@@ -2232,7 +2278,10 @@
     "tactics": [
       "persistence"
     ],
-    "url": "https://attack.mitre.org/techniques/T1505/003"
+    "url": "https://attack.mitre.org/techniques/T1505/003",
+    "rules": [
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
+    ]
   },
   "T1484.001": {
     "name": "Group Policy Modification",
@@ -2281,7 +2330,11 @@
     "tactics": [
       "lateral-movement"
     ],
-    "url": "https://attack.mitre.org/techniques/T1021/006"
+    "url": "https://attack.mitre.org/techniques/T1021/006",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis",
+      "Web-DET-IIS-011_hunt_lateral_movement_user_ip_context"
+    ]
   },
   "T1011.001": {
     "name": "Exfiltration Over Bluetooth",
@@ -2743,7 +2796,10 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1482"
+    "url": "https://attack.mitre.org/techniques/T1482",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis"
+    ]
   },
   "T1558.001": {
     "name": "Golden Ticket",
@@ -3103,7 +3159,12 @@
     "tactics": [
       "credential-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1552/001"
+    "url": "https://attack.mitre.org/techniques/T1552/001",
+    "rules": [
+      "Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse",
+      "Web-DET-IIS-006_iis_key_material_and_secret_theft",
+      "Web-DET-IIS-010_hunt_iis2bleed_5w_investigation"
+    ]
   },
   "T1568.003": {
     "name": "DNS Calculation",
@@ -3201,7 +3262,10 @@
       "stealth",
       "privilege-escalation"
     ],
-    "url": "https://attack.mitre.org/techniques/T1134/001"
+    "url": "https://attack.mitre.org/techniques/T1134/001",
+    "rules": [
+      "Web-DET-IIS-007_iis_apppool_to_system_potato"
+    ]
   },
   "T1567.001": {
     "name": "Exfiltration to Code Repository",
@@ -3471,7 +3535,10 @@
     "tactics": [
       "execution"
     ],
-    "url": "https://attack.mitre.org/techniques/T1059/001"
+    "url": "https://attack.mitre.org/techniques/T1059/001",
+    "rules": [
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution"
+    ]
   },
   "T1546.001": {
     "name": "Change Default File Association",
@@ -3572,7 +3639,10 @@
       "persistence",
       "privilege-escalation"
     ],
-    "url": "https://attack.mitre.org/techniques/T1547/001"
+    "url": "https://attack.mitre.org/techniques/T1547/001",
+    "rules": [
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
+    ]
   },
   "T1199": {
     "name": "Trusted Relationship",
@@ -3888,7 +3958,10 @@
       "privilege-escalation",
       "initial-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1078"
+    "url": "https://attack.mitre.org/techniques/T1078",
+    "rules": [
+      "Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse"
+    ]
   },
   "T1571": {
     "name": "Non-Standard Port",
@@ -3921,7 +3994,10 @@
     "tactics": [
       "privilege-escalation"
     ],
-    "url": "https://attack.mitre.org/techniques/T1068"
+    "url": "https://attack.mitre.org/techniques/T1068",
+    "rules": [
+      "Web-DET-IIS-007_iis_apppool_to_system_potato"
+    ]
   },
   "T1564.009": {
     "name": "Resource Forking",
@@ -3979,7 +4055,10 @@
     "tactics": [
       "persistence"
     ],
-    "url": "https://attack.mitre.org/techniques/T1505/004"
+    "url": "https://attack.mitre.org/techniques/T1505/004",
+    "rules": [
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
+    ]
   },
   "T1036.001": {
     "name": "Invalid Code Signature",
@@ -4406,7 +4485,11 @@
       "privilege-escalation",
       "initial-access"
     ],
-    "url": "https://attack.mitre.org/techniques/T1078/002"
+    "url": "https://attack.mitre.org/techniques/T1078/002",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis",
+      "Web-DET-IIS-011_hunt_lateral_movement_user_ip_context"
+    ]
   },
   "T1218.009": {
     "name": "Regsvcs/Regasm",
@@ -4448,7 +4531,11 @@
     "tactics": [
       "impact"
     ],
-    "url": "https://attack.mitre.org/techniques/T1499"
+    "url": "https://attack.mitre.org/techniques/T1499",
+    "rules": [
+      "Web-DET-IIS-003_iis2bleed_leak_and_viewstate_abuse",
+      "Web-DET-IIS-010_hunt_iis2bleed_5w_investigation"
+    ]
   },
   "T1027.004": {
     "name": "Compile After Delivery",
@@ -4606,7 +4693,10 @@
     "tactics": [
       "impact"
     ],
-    "url": "https://attack.mitre.org/techniques/T1496"
+    "url": "https://attack.mitre.org/techniques/T1496",
+    "rules": [
+      "Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep"
+    ]
   },
   "T1684.001": {
     "name": "Impersonation",
@@ -4714,7 +4804,11 @@
     "tactics": [
       "execution"
     ],
-    "url": "https://attack.mitre.org/techniques/T1059/003"
+    "url": "https://attack.mitre.org/techniques/T1059/003",
+    "rules": [
+      "Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host",
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution"
+    ]
   },
   "T1055.009": {
     "name": "Proc Memory",
@@ -5071,7 +5165,11 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1018"
+    "url": "https://attack.mitre.org/techniques/T1018",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis",
+      "Web-DET-IIS-011_hunt_lateral_movement_user_ip_context"
+    ]
   },
   "T1046": {
     "name": "Network Service Discovery",
@@ -5079,7 +5177,11 @@
     "tactics": [
       "discovery"
     ],
-    "url": "https://attack.mitre.org/techniques/T1046"
+    "url": "https://attack.mitre.org/techniques/T1046",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis",
+      "Web-DET-IIS-011_hunt_lateral_movement_user_ip_context"
+    ]
   },
   "T1590.001": {
     "name": "Domain Properties",
@@ -5173,7 +5275,11 @@
     "tactics": [
       "command-and-control"
     ],
-    "url": "https://attack.mitre.org/techniques/T1105"
+    "url": "https://attack.mitre.org/techniques/T1105",
+    "rules": [
+      "Web-DET-IIS-005_nemesiis_post_exploitation_execution",
+      "Web-DET-IIS-012_hunt_nemesiis_wave_ioc_sweep"
+    ]
   },
   "T1216.002": {
     "name": "SyncAppvPublishingServer",
@@ -5255,7 +5361,10 @@
     "tactics": [
       "lateral-movement"
     ],
-    "url": "https://attack.mitre.org/techniques/T1021/001"
+    "url": "https://attack.mitre.org/techniques/T1021/001",
+    "rules": [
+      "Web-DET-IIS-009_lateral_movement_from_compromised_iis"
+    ]
   },
   "T1037.001": {
     "name": "Logon Script (Windows)",
@@ -5773,7 +5882,11 @@
       "stealth",
       "execution"
     ],
-    "url": "https://attack.mitre.org/techniques/T1127"
+    "url": "https://attack.mitre.org/techniques/T1127",
+    "rules": [
+      "Web-DET-IIS-002_nemesiis_exploit_confirmed_on_host",
+      "Web-DET-IIS-007_iis_apppool_to_system_potato"
+    ]
   },
   "T1529": {
     "name": "System Shutdown/Reboot",
@@ -5815,7 +5928,8 @@
     ],
     "url": "https://attack.mitre.org/techniques/T1562/001",
     "rules": [
-      "win_handala_wiper_disruption_chain"
+      "win_handala_wiper_disruption_chain",
+      "Web-DET-IIS-008_iis_persistence_nemesiis_wave"
     ]
   },
   "T1070.001": {
